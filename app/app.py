@@ -8,17 +8,12 @@ import re
 import fitz
 from scipy.sparse import hstack, csr_matrix
 
-# Streamlit Cloud may execute this entrypoint with only app/ on sys.path.
-# Resolve paths from this file so imports and model artifacts work from any cwd.
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 repository_root_string = str(REPOSITORY_ROOT)
 if repository_root_string not in sys.path:
     sys.path.insert(0, repository_root_string)
 
 import src.requirement_assessment as requirement_assessment
-
-# Streamlit reruns app code in a long-lived process. If this helper was imported
-# before a newly added function existed, reload it once to avoid a stale module.
 if not hasattr(requirement_assessment, "extract_resume_experience"):
     requirement_assessment = importlib.reload(requirement_assessment)
 
@@ -105,7 +100,7 @@ def predict(resume, job_description):
         education_match
     ]])
 
-    # Combine all features
+  
     X = hstack([
         resume_features,
         jd_features,
