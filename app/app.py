@@ -6,6 +6,19 @@ import fitz
 from scipy.sparse import hstack,csr_matrix
 
 import os
+import importlib
+import src.requirement_assessment as requirement_assessment
+
+# Streamlit reruns app code in a long-lived process. If this helper was imported
+# before a newly added function existed, reload it once to avoid a stale module.
+if not hasattr(requirement_assessment, "extract_resume_experience"):
+    requirement_assessment = importlib.reload(requirement_assessment)
+
+assess_requirements = requirement_assessment.assess_requirements
+extract_education_level = requirement_assessment.extract_education_level
+extract_experience = requirement_assessment.extract_experience
+extract_resume_experience = requirement_assessment.extract_resume_experience
+extract_skills = requirement_assessment.extract_skills
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -34,20 +47,6 @@ def clean_text(text):
 
     return text.strip()
 
-def extract_education_level(text):
-    text = text.lower()
-
-    if re.search(r'\b(phd|ph\.d|doctorate|doctoral)\b', text):
-        return 3
-
-    if re.search(r'\b(m\.?tech|master|mba|mca|msc|m\.?sc)\b', text):
-        return 2
-
-    if re.search(r'\b(b\.?tech|b\.?e|bachelor|bsc|bca)\b', text):
-        return 1
-
-    return 0
-
 def extract_pdf_text(uploaded_file):
     doc = fitz.open(stream=uploaded_file.read(), filetype="pdf")
     text = ""
@@ -61,7 +60,8 @@ def extract_pdf_text(uploaded_file):
 
 
 def predict(resume, job_description):
-
+    """Return the requirement-led result and the saved model result separately."""
+    requirement_result = assess_requirements(resume, job_description)
     resume_clean = clean_text(resume)
     jd_clean = clean_text(job_description)
 
@@ -73,16 +73,14 @@ def predict(resume, job_description):
     jd_skills = set(extract_skills(job_description))
 
     skill_coverage = (
-        len(resume_skills & jd_skills) / len(jd_skills)
-        if jd_skills else 0
+        len(resume_skills & jd_skills) / len(jd_skills) if jd_skills else 0
     )
 
-    resume_exp = extract_experience(resume)
+    resume_exp = extract_resume_experience(resume)["years"]
     jd_exp = extract_experience(job_description)
 
     experience_match = (
-        1 if jd_exp is None
-        else int(resume_exp is not None and resume_exp >= jd_exp)
+        1 if jd_exp is None else int(resume_exp is not None and resume_exp >= jd_exp)
     )
 
     resume_edu = extract_education_level(resume)
@@ -90,7 +88,7 @@ def predict(resume, job_description):
 
     education_match = (
         1 if jd_edu == 0
-        else int(resume_edu >= jd_edu)
+        else int(resume_edu > 0 and resume_edu >= jd_edu)
     )
 
     structured_features = csr_matrix([[
@@ -111,61 +109,22 @@ def predict(resume, job_description):
 
     class_probabilities = dict(zip(model.classes_, probabilities))
 
-    score = (
+    ml_score = (
         class_probabilities.get("Suitable", 0) +
         0.5 * class_probabilities.get("Partially Suitable", 0)
     ) * 100
 
     return {
-        "score": round(float(score), 2),
-        "prediction": prediction,
-        "probabilities": {
+        "score": requirement_result["score"],
+        "suitability": requirement_result["suitability"],
+        "requirements": requirement_result,
+        "ml_prediction": str(prediction),
+        "ml_score": round(float(ml_score), 2),
+        "ml_probabilities": {
             k: round(float(v) * 100, 2)
             for k, v in class_probabilities.items()
         }
     }
-
-skills_list = [
-    "python", "java", "c++", "c#", "javascript",
-    "sql", "html", "css", "react", "node.js",
-    "machine learning", "deep learning",
-    "natural language processing", "nlp",
-    "tensorflow", "pytorch", "scikit-learn",
-    "pandas", "numpy", "flask", "fastapi",
-    "aws", "azure", "docker", "kubernetes",
-    "git", "linux", "mongodb", "mysql",
-    "postgresql", "power bi", "tableau", "excel"
-]
-
-
-def extract_skills(text):
-    found = []
-
-    for skill in skills_list:
-        pattern = r'(?<!\w)' + re.escape(skill) + r'(?!\w)'
-
-        if re.search(pattern, text.lower()):
-            found.append(skill)
-
-    return found
-
-
-def extract_experience(text):
-
-    patterns = [
-        r'(\d+)\+?\s*years?\s+of\s+(?:professional\s+)?experience',
-        r'(\d+)\+?\s*years?\s+experience',
-        r'minimum\s+of\s+(\d+)\+?\s*years?',
-        r'minimum\s+(\d+)\+?\s*years?',
-        r'at\s+least\s+(\d+)\+?\s*years?'
-    ]
-
-    for pattern in patterns:
-        match = re.search(pattern, text.lower())
-        if match:
-            return int(match.group(1))
-
-    return None
 
 st.set_page_config(
     page_title="Resume Suitability Analyzer",
@@ -213,63 +172,83 @@ if st.button("Analyze Resume", type="primary"):
         col1, col2 = st.columns(2)
 
         with col1:
-            st.metric("ML Suitability Score", f"{result['score']} / 100")
+            st.metric("Requirement Match Score", f"{result['score']} / 100")
 
         with col2:
-            st.metric("Suitability", result["prediction"])
+            st.metric("Final Suitability", result["suitability"])
 
-        
-        # Skill Analysis
-        resume_skills = extract_skills(resume_text)
-        jd_skills = extract_skills(job_description)
-
-        matched_skills = sorted(set(resume_skills) & set(jd_skills))
-        missing_skills = sorted(set(jd_skills) - set(resume_skills))
+        requirements = result["requirements"]
 
         st.divider()
-        st.subheader("Skill Analysis")
+        st.subheader("Requirement Assessment")
+        st.caption(
+            "The final label is based on extracted JD requirements. "
+            "Required skills count fully; preferred skills count half. "
+            "Unidentified candidate experience or education is shown as unknown."
+        )
 
         col1, col2 = st.columns(2)
 
         with col1:
-            st.markdown("**Matched Skills**")
-            if matched_skills:
-                st.success(", ".join(matched_skills))
+            st.markdown("**Matched skills**")
+            if requirements["matched_skills"]:
+                st.success(", ".join(requirements["matched_skills"]))
             else:
                 st.write("No matching skills found.")
+            st.markdown("**Missing required skills**")
+            if requirements["missing_required_skills"]:
+                st.warning(", ".join(requirements["missing_required_skills"]))
+            else:
+                st.success("No recognized required skills are missing.")
 
         with col2:
-            st.markdown("**Missing Skills**")
-            if missing_skills:
-                st.warning(", ".join(missing_skills))
+            st.markdown("**Missing preferred skills**")
+            if requirements["missing_preferred_skills"]:
+                st.info(", ".join(requirements["missing_preferred_skills"]))
             else:
-                st.success("No missing skills detected.")
-
-        # Experience Assessment
-        resume_exp = extract_experience(resume_text)
-        jd_exp = extract_experience(job_description)
+                st.write("No recognized preferred skills are missing.")
+            st.markdown("**Detected JD skill requirements**")
+            st.write(
+                f"{len(requirements['required_skills'])} required · "
+                f"{len(requirements['preferred_skills'])} preferred"
+            )
+            if requirements["mandatory_missing_skills"]:
+                st.warning(
+                    "Explicitly mandatory skills missing: "
+                    + ", ".join(requirements["mandatory_missing_skills"])
+                )
 
         st.divider()
         st.subheader("Experience Assessment")
-
-        if resume_exp is not None and jd_exp is not None:
-            if resume_exp >= jd_exp:
-                st.success(
-                    f"Meets experience requirement "
-                    f"({resume_exp} years / {jd_exp} years required)."
+        exp = requirements["experience"]
+        if exp["months"] is not None:
+            duration_prefix = "Approximately " if exp["source"] == "employment dates" or exp["approximate"] else ""
+            duration_text = f"{duration_prefix}{exp['months']} months of work experience"
+            if exp["internship_months"] is not None:
+                duration_text += (
+                    f" ({exp['internship_months']} months internship; "
+                    f"{exp['full_time_months']} months explicitly full-time; "
+                    f"{exp['other_work_months']} months work type unspecified)"
                 )
-            else:
-                st.warning(
-                    f"Does not meet experience requirement "
-                    f"({resume_exp} years / {jd_exp} years required)."
-                )
-        elif jd_exp is not None:
-            st.warning("Could not identify experience in the resume.")
+            st.write(duration_text + ("; currently ongoing." if exp["ongoing"] else "."))
         else:
-            st.info("No specific experience requirement detected.")
-        # Education / Qualification Assessment
-        resume_edu = extract_education_level(resume_text)
-        jd_edu = extract_education_level(job_description)
+            st.write("Resume work experience: unknown (no reliable duration detected).")
+        if exp["required_years"] is None:
+            st.info("No experience requirement detected in the JD.")
+        elif exp["resume_years"] is None:
+            st.warning(f"Resume experience not detected; JD asks for {exp['required_years']} years.")
+        elif exp["status"] == "meets":
+            st.success(
+                f"Meets experience requirement ({exp['months']} months / "
+                f"{exp['required_years']} years required)."
+            )
+        else:
+            st.warning(
+                f"Does not meet the {exp['required_years']}-year requirement "
+                f"({exp['months']} months detected)."
+            )
+
+        edu = requirements["education"]
 
         st.divider()
         st.subheader("Education / Qualification Assessment")
@@ -281,61 +260,25 @@ if st.button("Analyze Resume", type="primary"):
             3: "PhD / Doctorate"
         }
 
-        st.write(f"**Resume qualification:** {education_names[resume_edu]}")
-        st.write(f"**Required qualification:** {education_names[jd_edu]}")
-
-        if jd_edu == 0:
+        st.write(f"**Resume qualification:** {education_names[edu['resume_level']]}")
+        st.write(f"**Required qualification:** {education_names[edu['required_level']]}")
+        if edu["required_level"] == 0:
             st.info("No specific education requirement detected.")
-        elif resume_edu == 0:
+        elif edu["resume_level"] == 0:
             st.warning("Could not identify a qualification in the resume.")
-        elif resume_edu >= jd_edu:
+        elif edu["status"] == "meets":
             st.success("Meets the detected education requirement.")
         else:
             st.warning("Does not meet the detected education requirement.")
-        # Overall Requirement Summary
+
+        st.progress(result["score"] / 100)
+
         st.divider()
-        st.subheader("Overall Requirement Summary")
+        st.subheader("Random Forest Prediction (supporting analysis)")
+        st.metric("ML prediction", result["ml_prediction"])
+        st.caption(f"The model's separate probability-derived score is {result['ml_score']} / 100.")
+        if result["ml_prediction"] != result["suitability"]:
+            st.info("The ML prediction differs from the requirement-based final suitability shown above.")
 
-        total_skills = len(jd_skills)
-        matched_count = len(matched_skills)
-
-        skill_match_percentage = (
-            (matched_count / total_skills) * 100
-            if total_skills > 0 else 0
-        )
-
-        st.metric("Skill Coverage", f"{skill_match_percentage:.1f}%")
-        st.progress(skill_match_percentage / 100)
-
-        experience_match = (
-            jd_exp is None
-            or (resume_exp is not None and resume_exp >= jd_exp)
-        )
-
-        if skill_match_percentage >= 80 and experience_match and (
-            jd_edu == 0 or (resume_edu > 0 and resume_edu >= jd_edu)
-        ):
-            st.success("Strong alignment with detected skill, experience, and education requirements.")
-        else:
-            st.warning("Some detected requirements may need further review.")
-
-        if (
-            result["prediction"] == "Unsuitable"
-            and skill_match_percentage >= 80
-            and experience_match
-        ):
-            st.warning(
-                "The ML prediction differs from the rule-based assessment. "
-                "Human review is recommended."
-            )
-
-        st.info(
-            "The ML prediction is generated independently from the rule-based "
-            "skill and experience checks. Skill coverage is not the same as "
-            "overall job suitability."
-        )
-
-        # Class Probabilities
-        st.divider()
-        st.subheader("Class Probabilities")
-        st.json(result["probabilities"])
+        st.subheader("Random Forest class probabilities")
+        st.json(result["ml_probabilities"])
