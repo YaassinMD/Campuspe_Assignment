@@ -108,8 +108,12 @@ CampusPe_MLassignement/
 ├── notebooks/
 │   ├── 01_dataset_inspection.ipynb
 │   └── 02_prediction_system.ipynb
+├── src/
+│   ├── __init__.py
+│   └── requirement_assessment.py
 ├── .gitignore
 ├── requirements.txt
+├── requirements-notebooks.txt
 └── README.md
 ```
 
@@ -138,6 +142,13 @@ Install dependencies:
 
 ```bash
 pip install -r requirements.txt
+```
+
+The root `requirements.txt` contains only the Streamlit app's runtime dependencies.
+To run the analysis notebooks as well, install their additional dependencies:
+
+```bash
+pip install -r requirements-notebooks.txt
 ```
 
 Run the Streamlit application:

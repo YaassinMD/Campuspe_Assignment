@@ -1,0 +1,9 @@
+# Install after requirements.txt when running the training/analysis notebooks.
+pandas
+matplotlib
+seaborn
+datasets
+pyarrow
+jupyter
+xgboost
+sentence-transformers

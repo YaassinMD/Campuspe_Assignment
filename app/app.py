@@ -1,12 +1,20 @@
+import sys
+import importlib
+from pathlib import Path
+
 import streamlit as st
 import joblib
 import re
 import fitz
+from scipy.sparse import hstack, csr_matrix
 
-from scipy.sparse import hstack,csr_matrix
+# Streamlit Cloud may execute this entrypoint with only app/ on sys.path.
+# Resolve paths from this file so imports and model artifacts work from any cwd.
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+repository_root_string = str(REPOSITORY_ROOT)
+if repository_root_string not in sys.path:
+    sys.path.insert(0, repository_root_string)
 
-import os
-import importlib
 import src.requirement_assessment as requirement_assessment
 
 # Streamlit reruns app code in a long-lived process. If this helper was imported
@@ -20,11 +28,11 @@ extract_experience = requirement_assessment.extract_experience
 extract_resume_experience = requirement_assessment.extract_resume_experience
 extract_skills = requirement_assessment.extract_skills
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = REPOSITORY_ROOT
 
-model = joblib.load(os.path.join(BASE_DIR, "models", "enhanced_random_forest.pkl"))
-resume_vectorizer = joblib.load(os.path.join(BASE_DIR, "models", "resume_vectorizer.pkl"))
-jd_vectorizer = joblib.load(os.path.join(BASE_DIR, "models", "jd_vectorizer.pkl"))
+model = joblib.load(BASE_DIR / "models" / "enhanced_random_forest.pkl")
+resume_vectorizer = joblib.load(BASE_DIR / "models" / "resume_vectorizer.pkl")
+jd_vectorizer = joblib.load(BASE_DIR / "models" / "jd_vectorizer.pkl")
 
 def clean_text(text):
     text = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', text)

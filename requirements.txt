@@ -1,13 +1,6 @@
-pandas
-numpy
-matplotlib
-seaborn
-scikit-learn
-datasets
-pyarrow
-jupyter
 streamlit
-PyMuPDF
 joblib
-xgboost
-sentence-transformers
+PyMuPDF
+numpy
+scipy
+scikit-learn
